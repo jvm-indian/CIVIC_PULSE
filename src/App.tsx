@@ -37,6 +37,32 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
+  useEffect(() => {
+    // 1. Define translation init callback on window
+    (window as any).googleTranslateElementInit = () => {
+      new (window as any).google.translate.TranslateElement(
+        {
+          pageLanguage: "en",
+          includedLanguages: "en,hi,kn,te,ta,ml,mr,gu,bn,es,fr,de,ja,zh-CN",
+          layout: (window as any).google.translate.TranslateElement.InlineLayout.SIMPLE,
+          autoDisplay: false,
+        },
+        "google_translate_element"
+      );
+    };
+
+    // 2. Load Google Translate script dynamically if not exists
+    const scriptId = "google-translate-widget-script";
+    if (!document.getElementById(scriptId)) {
+      const script = document.createElement("script");
+      script.id = scriptId;
+      script.type = "text/javascript";
+      script.src = "https://translate.google.com/translate_a/element.js?cb=googleTranslateElementInit";
+      script.async = true;
+      document.body.appendChild(script);
+    }
+  }, []);
+
   const handleLoginSuccess = (email: string, name: string) => {
     setIsAuthenticated(true);
     setUserEmail(email);
@@ -127,6 +153,11 @@ export default function App() {
 
             {/* Right: Dynamic Authorized User & Sign Out */}
             <div className="flex items-center gap-3">
+              <div className="flex items-center gap-1.5 bg-white/5 border border-white/10 rounded-lg px-2.5 py-1.5">
+                <Globe className="w-3.5 h-3.5 text-gray-400 shrink-0 animate-pulse" />
+                <div id="google_translate_element"></div>
+              </div>
+
               {isAuthenticated ? (
                 <>
                   <div className="hidden sm:flex items-center gap-2 bg-white/5 border border-white/10 rounded-lg px-3 py-1.5">

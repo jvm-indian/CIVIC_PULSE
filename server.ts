@@ -558,36 +558,166 @@ app.get("/api/issues", async (req, res) => {
 
 // 2. Add an issue manually (client-side generated or pre-analyzed)
 app.post("/api/issues", async (req, res) => {
-  const { title, category, severity, urgencyScore, location, latitude, longitude, description, imageUrl, estimatedAge, spreadPrediction, spreadRisk, suggestedAuthority } = req.body;
+  const { 
+    title, 
+    category, 
+    severity, 
+    urgencyScore, 
+    location, 
+    latitude, 
+    longitude, 
+    description, 
+    imageUrl, 
+    estimatedAge, 
+    spreadPrediction, 
+    spreadRisk, 
+    suggestedAuthority,
+    reporterEmail,
+    reporterName
+  } = req.body;
   
-  const id = `report-${Date.now()}`;
-  const newIssue = {
-    id,
-    title: title || `Reported ${category}`,
-    category: category || "pothole",
-    severity: severity || "medium",
-    urgencyScore: urgencyScore || 65,
-    location: location || "Unknown Location",
-    latitude: latitude || 12.9345 + (Math.random() - 0.5) * 0.05,
-    longitude: longitude || 77.6256 + (Math.random() - 0.5) * 0.05,
-    description: description || "No description provided.",
-    imageUrl: imageUrl || "https://images.unsplash.com/photo-1515162305285-0293e4767cc2?auto=format&fit=crop&w=800&q=80",
-    createdAt: new Date().toISOString(),
-    status: "reported",
-    estimatedAge: estimatedAge || "1 day",
-    spreadPrediction: spreadPrediction || "May worsen if ignored.",
-    spreadRisk: spreadRisk || "medium",
-    suggestedAuthority: suggestedAuthority || "BBMP Municipal Office",
-    verifications: 1,
-    rejectedVotes: 0,
-    comments: [],
-    timeline: [
-      { date: new Date().toLocaleDateString("en-US", { month: 'long', day: 'numeric', year: 'numeric' }), status: "Reported", description: "Logged by local resident." }
-    ]
+  const lat = Number(latitude) || 12.9345;
+  const lng = Number(longitude) || 77.6256;
+
+  // Helper to calculate distance in meters (Haversine formula approximation)
+  const getDistance = (lat1: number, lon1: number, lat2: number, lon2: number) => {
+    const R = 6371000; // Earth radius in meters
+    const phi1 = (lat1 * Math.PI) / 180;
+    const phi2 = (lat2 * Math.PI) / 180;
+    const deltaPhi = ((lat2 - lat1) * Math.PI) / 180;
+    const deltaLambda = ((lon2 - lon1) * Math.PI) / 180;
+
+    const a = Math.sin(deltaPhi / 2) * Math.sin(deltaPhi / 2) +
+              Math.cos(phi1) * Math.cos(phi2) *
+              Math.sin(deltaLambda / 2) * Math.sin(deltaLambda / 2);
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+
+    return R * c;
   };
 
-  await saveIssueToFirestore(newIssue);
-  res.json({ status: "success", data: newIssue });
+  try {
+    const existingIssues = await getIssuesFromFirestore();
+
+    // 1. Same reporter submitting a duplicate category of issue nearby
+    if (reporterEmail) {
+      // Same-user, same-category, same-coordinate (within 10 meters / ~0.0001 degrees) deduplication check within the last 24 hours
+      const duplicateExactCoord = existingIssues.find(issue => 
+        issue.reporterEmail === reporterEmail &&
+        issue.category === category &&
+        Math.abs(Number(issue.latitude) - lat) < 0.0001 &&
+        Math.abs(Number(issue.longitude) - lng) < 0.0001 &&
+        (Date.now() - new Date(issue.createdAt).getTime()) < 24 * 60 * 60 * 1000
+      );
+
+      if (duplicateExactCoord) {
+        return res.status(400).json({
+          status: "error",
+          errorType: "duplicate_coordinate",
+          message: `Deduplication Alert: You have already submitted a ${category.replace('_', ' ')} report at this exact coordinate within the last 24 hours. Please upvote or track your existing complaint on the grid instead of submitting a duplicate.`
+        });
+      }
+
+      // Find the user's most recently submitted report (any report)
+      const userReports = existingIssues.filter(issue => issue.reporterEmail === reporterEmail);
+      
+      if (userReports.length > 0) {
+        // Sort userReports by createdAt descending
+        userReports.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+        const latestReport = userReports[0];
+        const lastReportTime = new Date(latestReport.createdAt).getTime();
+        const nowTime = Date.now();
+        const msSinceLastReport = nowTime - lastReportTime;
+        const hoursSinceLastReport = msSinceLastReport / (1000 * 60 * 60);
+
+        if (hoursSinceLastReport < 24) {
+          const hoursRemaining = (24 - hoursSinceLastReport).toFixed(1);
+          return res.status(400).json({
+            status: "error",
+            errorType: "cooldown_active",
+            message: `System Cooldown Active: To ensure report quality and allow municipal authorities to triage effectively, citizens can submit at most one complaint every 24 hours. Your last submission was ${hoursSinceLastReport.toFixed(1)} hours ago. Please try again in ${hoursRemaining} hours.`
+          });
+        }
+      }
+
+      const duplicateForUser = existingIssues.find(issue => 
+        issue.reporterEmail === reporterEmail &&
+        issue.category === category &&
+        issue.status !== "resolved" &&
+        getDistance(Number(issue.latitude), Number(issue.longitude), lat, lng) < 300
+      );
+
+      if (duplicateForUser) {
+        return res.status(400).json({
+          status: "error",
+          errorType: "user_duplicate",
+          message: `You have already submitted an active report for a ${category.replace('_', ' ')} in this immediate vicinity (within 300m). Multiple reports for the same issue are not permitted.`
+        });
+      }
+
+      // 2. Cool-down / active complaint quota per user (max 5 unresolved issues)
+      const activeUserReportsCount = existingIssues.filter(issue => 
+        issue.reporterEmail === reporterEmail && 
+        issue.status !== "resolved"
+      ).length;
+
+      if (activeUserReportsCount >= 5) {
+        return res.status(400).json({
+          status: "error",
+          errorType: "user_quota",
+          message: "You have reached the limit of 5 active, unresolved complaints. Please wait for your existing complaints to be addressed by authorities before submitting new ones."
+        });
+      }
+    }
+
+    // 3. Community Duplicate Check: check if anyone has reported the same issue within 100 meters
+    const nearbyDuplicate = existingIssues.find(issue => 
+      issue.category === category &&
+      issue.status !== "resolved" &&
+      getDistance(Number(issue.latitude), Number(issue.longitude), lat, lng) < 100
+    );
+
+    if (nearbyDuplicate) {
+      return res.status(400).json({
+        status: "error",
+        errorType: "community_duplicate",
+        message: `A similar unresolved ${category.replace('_', ' ')} report already exists nearby (within 100m). Please locate and verify (upvote) that existing report on the grid map to escalate its urgency instead of creating a duplicate.`
+      });
+    }
+
+    const id = `report-${Date.now()}`;
+    const newIssue = {
+      id,
+      title: title || `Reported ${category}`,
+      category: category || "pothole",
+      severity: severity || "medium",
+      urgencyScore: urgencyScore || 65,
+      location: location || "Unknown Location",
+      latitude: lat,
+      longitude: lng,
+      description: description || "No description provided.",
+      imageUrl: imageUrl || "https://images.unsplash.com/photo-1515162305285-0293e4767cc2?auto=format&fit=crop&w=800&q=80",
+      createdAt: new Date().toISOString(),
+      status: "reported",
+      estimatedAge: estimatedAge || "1 day",
+      spreadPrediction: spreadPrediction || "May worsen if ignored.",
+      spreadRisk: spreadRisk || "medium",
+      suggestedAuthority: suggestedAuthority || "BBMP Municipal Office",
+      verifications: 1,
+      rejectedVotes: 0,
+      comments: [],
+      timeline: [
+        { date: new Date().toLocaleDateString("en-US", { month: 'long', day: 'numeric', year: 'numeric' }), status: "Reported", description: "Logged by local resident." }
+      ],
+      reporterEmail: reporterEmail || null,
+      reporterName: reporterName || null
+    };
+
+    await saveIssueToFirestore(newIssue);
+    res.json({ status: "success", data: newIssue });
+  } catch (error) {
+    console.error("Error creating issue:", error);
+    res.status(500).json({ status: "error", message: "Failed to create complaint. Please try again." });
+  }
 });
 
 // 3. Verify an issue (upvote or flag)

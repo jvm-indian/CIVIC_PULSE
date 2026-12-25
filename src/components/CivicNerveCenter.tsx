@@ -142,6 +142,8 @@ export default function CivicNerveCenter({ userName, userEmail, isAuthenticated 
   const [analysisResult, setAnalysisResult] = useState<any | null>(null);
   const [customTitle, setCustomTitle] = useState("");
   const [customDesc, setCustomDesc] = useState("");
+  const [deployError, setDeployError] = useState<string | null>(null);
+  const [isDeploying, setIsDeploying] = useState(false);
   
   // Geolocation & Auto-Ward Detection State
   const [detectedCoords, setDetectedCoords] = useState<{lat: number, lng: number} | null>(null);
@@ -283,6 +285,7 @@ export default function CivicNerveCenter({ userName, userEmail, isAuthenticated 
     setSelectedFormSector(sectorId);
     setCustomTitle(title);
     setAnalysisResult(null);
+    setDeployError(null);
   };
 
   // File drag & drop
@@ -294,6 +297,7 @@ export default function CivicNerveCenter({ userName, userEmail, isAuthenticated 
         setUploadedImage(reader.result as string);
         setImageFileName(file.name);
         setAnalysisResult(null);
+        setDeployError(null);
       };
       reader.readAsDataURL(file);
     }
@@ -306,6 +310,7 @@ export default function CivicNerveCenter({ userName, userEmail, isAuthenticated 
     setAnalyzing(true);
     setAnalysisProgress([]);
     setAnalysisResult(null);
+    setDeployError(null);
 
     const steps = [
       "Decompressing uploaded matrix coordinates...",
@@ -432,6 +437,8 @@ export default function CivicNerveCenter({ userName, userEmail, isAuthenticated 
   // Submit analyzed issue to memory
   const handleDeployIssue = async () => {
     if (!analysisResult || !uploadedImage) return;
+    setDeployError(null);
+    setIsDeploying(true);
 
     const chosenSector = sectors.find(s => s.id === selectedFormSector);
     const baseLat = chosenSector ? chosenSector.center[0] : 12.9345;
@@ -453,7 +460,9 @@ export default function CivicNerveCenter({ userName, userEmail, isAuthenticated 
       estimatedAge: `${analysisResult.estimated_age_days} days`,
       spreadPrediction: analysisResult.spread_prediction,
       spreadRisk: analysisResult.spread_risk,
-      suggestedAuthority: analysisResult.suggested_authority
+      suggestedAuthority: analysisResult.suggested_authority,
+      reporterEmail: userEmail || null,
+      reporterName: userName || null
     };
 
     try {
@@ -464,7 +473,7 @@ export default function CivicNerveCenter({ userName, userEmail, isAuthenticated 
       });
 
       const result = await response.json();
-      if (result.status === "success" && result.data) {
+      if (response.ok && result.status === "success" && result.data) {
         setIssues(prev => [result.data, ...prev]);
         setSelectedIssue(result.data);
         
@@ -493,12 +502,18 @@ export default function CivicNerveCenter({ userName, userEmail, isAuthenticated 
         setCustomDesc("");
         setImageFileName("");
         setDetectedCoords(null);
+        setDeployError(null);
         
         // Return to map view to see new issue
         setActiveView("map");
+      } else {
+        setDeployError(result.message || "Failed to submit report. Please try again.");
       }
     } catch (err) {
       console.error("Failed to deploy issue:", err);
+      setDeployError("A network or server-side error occurred. Please try again.");
+    } finally {
+      setIsDeploying(false);
     }
   };
 
@@ -1159,6 +1174,35 @@ export default function CivicNerveCenter({ userName, userEmail, isAuthenticated 
                   </span>
                 </div>
               </div>
+
+              {/* Troubleshooting and Billing Resolution Notice */}
+              {mapType === "google" && hasValidGoogleMapsKey && (
+                <div className="p-4 bg-amber-500/[0.03] border border-amber-500/15 rounded-2xl flex items-start gap-3.5 text-xs animate-fade-in">
+                  <ShieldAlert className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+                  <div className="space-y-1.5">
+                    <p className="font-semibold text-amber-300">Google Maps Billing / API Status Notice</p>
+                    <p className="text-gray-400 text-[11px] leading-relaxed">
+                      If you see a grey map screen or a watermark saying <strong className="text-gray-300">"For development purposes only"</strong>, or if you receive a <code className="text-amber-400 bg-amber-400/5 px-1 py-0.5 rounded border border-amber-400/10">BillingNotEnabledMapError</code>, it means your API key is correct but a billing account is not linked to your Google Cloud Project.
+                    </p>
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-1">
+                      <a 
+                        href="https://console.cloud.google.com/billing" 
+                        target="_blank" 
+                        rel="noopener noreferrer" 
+                        className="text-emerald-400 underline hover:text-emerald-300 font-medium inline-flex items-center gap-1 text-[11px]"
+                      >
+                        Enable Billing on Google Cloud Console →
+                      </a>
+                      <button
+                        onClick={() => setMapType("schematic")}
+                        className="text-gray-300 hover:text-white underline font-medium text-[11px] cursor-pointer"
+                      >
+                        Switch to Offline Schematic Grid Map
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Diagnostics Sidebar (5 columns) */}
@@ -2202,14 +2246,64 @@ export default function CivicNerveCenter({ userName, userEmail, isAuthenticated 
                     </div>
                   </div>
 
-                  {/* Deploy button */}
-                  <button
-                    onClick={handleDeployIssue}
-                    className="w-full bg-emerald-500 hover:bg-emerald-400 text-black font-extrabold py-3.5 rounded-xl transition-all flex items-center justify-center gap-2 text-sm shadow cursor-pointer"
-                  >
-                    <Check className="w-4 h-4 stroke-[3]" />
-                    Deploy & Post to Immune Grid Map
-                  </button>
+                  {/* Deploy button and error banner */}
+                  <div className="space-y-3.5 pt-2">
+                    {deployError && (
+                      deployError.includes("Cooldown") ? (
+                        <div className="p-4 bg-amber-500/[0.03] border border-amber-500/20 rounded-xl flex items-start gap-3.5 text-xs text-amber-200 animate-fade-in">
+                          <Clock className="w-5 h-5 text-amber-400 shrink-0 mt-0.5 animate-pulse" />
+                          <div className="space-y-1">
+                            <p className="font-semibold text-amber-400">Citizen Cooldown Active</p>
+                            <p className="text-gray-400 text-[11px] leading-relaxed">
+                              {deployError}
+                            </p>
+                          </div>
+                        </div>
+                      ) : deployError.includes("Deduplication") ? (
+                        <div className="p-4 bg-amber-500/[0.03] border border-amber-500/20 rounded-xl flex items-start gap-3.5 text-xs text-amber-200 animate-fade-in">
+                          <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+                          <div className="space-y-1">
+                            <p className="font-semibold text-amber-400">Duplicate Report Prevented</p>
+                            <p className="text-gray-400 text-[11px] leading-relaxed">
+                              {deployError}
+                            </p>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="p-4 bg-red-500/[0.03] border border-red-500/20 rounded-xl flex items-start gap-3.5 text-xs text-red-200 animate-fade-in">
+                          <ShieldAlert className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
+                          <div className="space-y-1">
+                            <p className="font-semibold text-red-400">Complaint Verification Blocked</p>
+                            <p className="text-gray-400 text-[11px] leading-relaxed">
+                              {deployError}
+                            </p>
+                          </div>
+                        </div>
+                      )
+                    )}
+
+                    <button
+                      onClick={handleDeployIssue}
+                      disabled={isDeploying}
+                      className={`w-full font-extrabold py-3.5 rounded-xl transition-all flex items-center justify-center gap-2 text-sm shadow cursor-pointer ${
+                        isDeploying 
+                          ? "bg-emerald-500/50 text-black/60 cursor-not-allowed" 
+                          : "bg-emerald-500 hover:bg-emerald-400 text-black active:scale-[0.98]"
+                      }`}
+                    >
+                      {isDeploying ? (
+                        <>
+                          <RefreshCw className="w-4 h-4 animate-spin" />
+                          <span>Verifying &amp; Saving Report...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Check className="w-4 h-4 stroke-[3]" />
+                          <span>Deploy &amp; Post to Immune Grid Map</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
 
                 </div>
               ) : (

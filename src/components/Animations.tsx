@@ -64,28 +64,60 @@ export function AnimatedHeading({
           cumulativeCharIndex += lines[i].length;
         }
 
+        const words = line.split(" ");
+        let charIndexCounter = 0;
+
         return (
           <div key={lineIndex} className="block overflow-hidden pb-1 leading-tight">
-            {line.split("").map((char, charIndex) => {
-              const overallIndex = cumulativeCharIndex + charIndex;
-              const individualDelay = overallIndex * charDelay;
+            {words.map((word, wordIndex) => {
+              const wordChars = word.split("");
+              
+              const wordElement = (
+                <span key={wordIndex} className="inline-block whitespace-nowrap">
+                  {wordChars.map((char, charIdx) => {
+                    const overallIndex = cumulativeCharIndex + charIndexCounter;
+                    charIndexCounter++;
+                    const individualDelay = overallIndex * charDelay;
 
-              return (
-                <span
-                  key={charIndex}
-                  className="inline-block transition-all ease-out"
-                  style={{
-                    opacity: animated ? 1 : 0,
-                    transform: animated ? "translateX(0)" : "translateX(-18px)",
-                    transitionDuration: `${duration}ms`,
-                    transitionDelay: `${individualDelay}ms`,
-                    display: "inline-block",
-                    whiteSpace: "pre"
-                  }}
-                >
-                  {char === " " ? "\u00A0" : char}
+                    return (
+                      <span
+                        key={charIdx}
+                        className="inline-block transition-all ease-out"
+                        style={{
+                          opacity: animated ? 1 : 0,
+                          transform: animated ? "translateX(0)" : "translateX(-18px)",
+                          transitionDuration: `${duration}ms`,
+                          transitionDelay: `${individualDelay}ms`,
+                          display: "inline-block"
+                        }}
+                      >
+                        {char}
+                      </span>
+                    );
+                  })}
+                  {/* Space after word if it's not the last word */}
+                  {wordIndex < words.length - 1 && (
+                    <span
+                      className="inline-block"
+                      style={{
+                        opacity: animated ? 1 : 0,
+                        transitionDuration: `${duration}ms`,
+                        transitionDelay: `${(cumulativeCharIndex + charIndexCounter) * charDelay}ms`,
+                        display: "inline-block",
+                        whiteSpace: "pre"
+                      }}
+                    >
+                      {" "}
+                    </span>
+                  )}
                 </span>
               );
+
+              if (wordIndex < words.length - 1) {
+                charIndexCounter++; // count the space in the cumulative delay index
+              }
+
+              return wordElement;
             })}
           </div>
         );

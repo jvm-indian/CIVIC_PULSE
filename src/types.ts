@@ -32,6 +32,8 @@ export interface Issue {
   rejectedVotes: number;
   comments: Comment[];
   timeline: TimelineEvent[];
+  reporterEmail?: string;
+  reporterName?: string;
   
   // Advanced Resolution fields
   reportedResolutionCost?: number;
