@@ -38,8 +38,37 @@ export default function CivicNerveCenter({ userName, userEmail, isAuthenticated 
   const [mapFilter, setMapFilter] = useState<string>("all");
   const [escalationTab, setEscalationTab] = useState<"letter" | "whatsapp" | "email" | "social">("letter");
 
-  // Map settings
-  const [mapType, setMapType] = useState<"google" | "schematic">("google");
+  // Map settings (default to schematic grid to avoid BillingNotEnabledMapError when billing is not enabled)
+  const [mapType, setMapType] = useState<"google" | "schematic">("schematic");
+  const [mapBillingError, setMapBillingError] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (mapType !== "google" || !hasValidGoogleMapsKey) return;
+
+    const prevAuthFailure = (window as any).gm_authFailure;
+    (window as any).gm_authFailure = () => {
+      setMapBillingError(true);
+      if (typeof prevAuthFailure === "function") prevAuthFailure();
+    };
+
+    const origError = console.error;
+    console.error = (...args: unknown[]) => {
+      origError.apply(console, args);
+      const msg = args.map((a) => String(a)).join(" ");
+      if (
+        msg.includes("BillingNotEnabledMapError") ||
+        msg.includes("ApiNotActivatedMapError") ||
+        msg.includes("InvalidKeyMapError")
+      ) {
+        setMapBillingError(true);
+      }
+    };
+
+    return () => {
+      (window as any).gm_authFailure = prevAuthFailure;
+      console.error = origError;
+    };
+  }, [mapType]);
 
   // Conversational Chat state
   const [chatMessages, setChatMessages] = useState<Array<{role: "user" | "model", content: string}>>([
@@ -841,7 +870,10 @@ export default function CivicNerveCenter({ userName, userEmail, isAuthenticated 
                   {/* Map Type Switcher */}
                   <div className="flex items-center gap-1 bg-white/5 p-1 rounded-lg border border-white/5 font-mono text-[10px]">
                     <button
-                      onClick={() => setMapType("google")}
+                      onClick={() => {
+                        setMapBillingError(false);
+                        setMapType("google");
+                      }}
                       className={`px-2 py-1 rounded transition-all cursor-pointer font-semibold ${
                         mapType === "google"
                           ? "bg-emerald-500 text-black"
@@ -890,7 +922,31 @@ export default function CivicNerveCenter({ userName, userEmail, isAuthenticated 
               <div className="relative border border-white/10 rounded-2xl overflow-hidden aspect-[4/3] bg-gradient-to-b from-[#060606] to-[#010101] flex flex-col justify-between p-6 tactile-card animate-scale-up">
                 
                 {mapType === "google" ? (
-                  hasValidGoogleMapsKey ? (
+                  mapBillingError ? (
+                    <div className="absolute inset-0 z-10 w-full h-full flex flex-col items-center justify-center text-center p-6 bg-black/95 rounded-2xl overflow-hidden border border-amber-500/20">
+                      <ShieldAlert className="w-10 h-10 text-amber-400 mb-3" />
+                      <h3 className="text-sm font-bold text-white mb-1">Google Maps Unavailable</h3>
+                      <p className="text-[11px] text-gray-400 max-w-sm mb-4 leading-relaxed">
+                        The configured Google Maps API key does not have billing enabled or is not authorized for the Maps JavaScript API. Enable billing on your Google Cloud project or continue using the built-in Schematic Grid.
+                      </p>
+                      <div className="flex flex-wrap items-center justify-center gap-3">
+                        <button
+                          onClick={() => setMapType("schematic")}
+                          className="bg-emerald-500 hover:bg-emerald-400 text-black font-semibold text-xs px-4 py-2 rounded-lg transition-colors cursor-pointer"
+                        >
+                          Use Schematic Grid Map
+                        </button>
+                        <a
+                          href="https://console.cloud.google.com/billing"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-xs text-gray-300 hover:text-white underline px-2 py-2"
+                        >
+                          Open Google Cloud Billing →
+                        </a>
+                      </div>
+                    </div>
+                  ) : hasValidGoogleMapsKey ? (
                     <div className="absolute inset-0 z-10 w-full h-full rounded-2xl overflow-hidden">
                       <APIProvider apiKey={GOOGLE_MAPS_API_KEY}>
                         <GoogleMap
